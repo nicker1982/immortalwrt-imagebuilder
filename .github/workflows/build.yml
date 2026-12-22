@@ -1,0 +1,135 @@
+name: Build ImmortalWrt RAX3000M
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "ImmortalWrt 版本"
+        required: true
+        default: "24.10.7"
+      make_release:
+        description: "同时发布到 Release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  PROFILE: cmcc_rax3000m
+  TARGET: mediatek/filogic
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget curl \
+            zstd xsltproc libelf-dev
+
+      - name: Cache ImageBuilder / SDK tarballs
+        uses: actions/cache@v4
+        with:
+          path: dl-cache
+          key: immortalwrt-${{ inputs.version }}-filogic-ib-sdk
+
+      - name: Download ImageBuilder and SDK (official, sha256 verified)
+        run: |
+          set -e
+          mkdir -p dl-cache work
+          BASE="https://downloads.immortalwrt.org/releases/${VERSION}/targets/${TARGET}"
+          curl -fsSL -o work/sha256sums "${BASE}/sha256sums"
+          IB_FILE=$(grep -oE "immortalwrt-imagebuilder-${VERSION}-mediatek-filogic[^ ]*\.tar\.zst" work/sha256sums | head -n1)
+          SDK_FILE=$(grep -oE "immortalwrt-sdk-${VERSION}-mediatek-filogic[^ ]*\.tar\.zst" work/sha256sums | head -n1)
+          echo "IB:  ${IB_FILE}"
+          echo "SDK: ${SDK_FILE}"
+          test -n "${IB_FILE}" && test -n "${SDK_FILE}"
+          for f in "${IB_FILE}" "${SDK_FILE}"; do
+            if [ ! -f "dl-cache/${f}" ]; then
+              curl -fL -o "dl-cache/${f}" "${BASE}/${f}"
+            fi
+            grep " ${f}\$" work/sha256sums | sed "s| ${f}\$| dl-cache/${f}|" | sha256sum -c -
+          done
+          echo "IB_FILE=${IB_FILE}" >> "$GITHUB_ENV"
+          echo "SDK_FILE=${SDK_FILE}" >> "$GITHUB_ENV"
+
+      - name: Extract ImageBuilder and SDK
+        run: |
+          set -e
+          mkdir -p work/ib work/sdk
+          tar --zstd -xf "dl-cache/${IB_FILE}" -C work/ib --strip-components=1
+          tar --zstd -xf "dl-cache/${SDK_FILE}" -C work/sdk --strip-components=1
+
+      - name: Build luci-app-socat with SDK (not in official feed)
+        run: |
+          set -e
+          set -a
+          . ./config.env
+          set +a
+          if [ -z "${SOCAT_REPO}" ]; then
+            echo "::error::config.env 里 SOCAT_REPO 还没填。luci-app-socat 不在官方源，必须用 SDK 编；填上你本地用的源码仓库地址再跑。固件不会在缺 socat 的情况下被拼出来。"
+            exit 1
+          fi
+          cd work/sdk
+          ./scripts/feeds update packages luci
+          ./scripts/feeds install luci-base socat
+          git clone --depth 1 ${SOCAT_BRANCH:+--branch "${SOCAT_BRANCH}"} "${SOCAT_REPO}" /tmp/socat-src
+          SRC="/tmp/socat-src/${SOCAT_PATH:-luci-app-socat}"
+          test -f "${SRC}/Makefile"
+          cp -r "${SRC}" package/luci-app-socat
+          make defconfig
+          make package/luci-app-socat/compile V=s -j"$(nproc)"
+          IPK=$(find bin/packages -name 'luci-app-socat*.ipk' | head -n1)
+          test -n "${IPK}"
+          echo "Built: ${IPK}"
+          cp "${IPK}" ../ib/packages/
+
+      - name: Assemble firmware with ImageBuilder
+        run: |
+          set -e
+          PACKAGES=$(grep -vE '^\s*(#|$)' packages.txt | tr '\n' ' ')
+          echo "PACKAGES=${PACKAGES}"
+          FILES_ARG=""
+          if [ -d files ] && [ -n "$(find files -type f ! -name '.gitkeep' -print -quit)" ]; then
+            FILES_ARG="FILES=${GITHUB_WORKSPACE}/files"
+          fi
+          cd work/ib
+          make image PROFILE="${PROFILE}" PACKAGES="${PACKAGES}" ${FILES_ARG}
+
+      - name: Collect firmware
+        run: |
+          set -e
+          mkdir -p out
+          cp work/ib/bin/targets/mediatek/filogic/*"${PROFILE}"*squashfs-sysupgrade.itb out/
+          cp work/ib/bin/targets/mediatek/filogic/*.manifest out/ || true
+          cd out
+          sha256sum * > sha256sums.txt
+          ls -lh
+          echo "注意: NAND 版 ubi 分区 114MB，确认 sysupgrade.itb 大小正常再刷。"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-${{ inputs.version }}-rax3000m
+          path: out/*
+          retention-days: 30
+
+      - name: Publish release
+        if: ${{ inputs.make_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="rax3000m-${VERSION}-$(date +%Y%m%d-%H%M)"
+          gh release create "${TAG}" out/* \
+            --title "ImmortalWrt ${VERSION} RAX3000M ${TAG}" \
+            --notes "CMCC RAX3000M (NAND, ${PROFILE}) / ImmortalWrt ${VERSION} / ImageBuilder + SDK(luci-app-socat)"

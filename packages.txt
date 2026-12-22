@@ -1,0 +1,27 @@
+# CMCC RAX3000M 当前固件的 LuCI 包清单（2026-12-23 从路由器 opkg list-installed 导出）
+# 除 luci-app-socat 外全部在 ImmortalWrt 官方 luci 源里，ImageBuilder 直接装；
+# socat 由工作流先用 SDK 编出 ipk 再塞进 ImageBuilder。
+# 一行一个包名，# 开头是注释。增删插件改这里就行。
+luci-app-acl
+luci-app-argon-config
+luci-app-arpbind
+luci-app-autoreboot
+luci-app-ddns-go
+luci-app-filebrowser-go
+luci-app-firewall
+luci-app-homeproxy
+luci-app-openclash
+luci-app-openvpn
+luci-app-package-manager
+luci-app-passwall
+luci-app-rtp2httpd
+luci-app-smartdns
+luci-app-socat
+luci-app-ttyd
+luci-app-udpxy
+luci-app-uhttpd
+luci-app-upnp
+luci-app-usb-printer
+luci-app-zerotier
+luci-theme-argon
+luci-theme-bootstrap
