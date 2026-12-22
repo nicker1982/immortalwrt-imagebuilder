@@ -58,7 +58,7 @@ jobs:
             if [ ! -f "dl-cache/${f}" ]; then
               curl -fL -o "dl-cache/${f}" "${BASE}/${f}"
             fi
-            grep " ${f}\$" work/sha256sums | sed "s| ${f}\$| dl-cache/${f}|" | sha256sum -c -
+            grep -F " *${f}" work/sha256sums | sed "s| \*${f}\$| dl-cache/${f}|" | sha256sum -c -
           done
           echo "IB_FILE=${IB_FILE}" >> "$GITHUB_ENV"
           echo "SDK_FILE=${SDK_FILE}" >> "$GITHUB_ENV"
