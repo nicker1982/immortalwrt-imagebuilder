@@ -1,8 +1,15 @@
-name: Build ImmortalWrt RAX3000M
+name: Build ImmortalWrt
 
 on:
   workflow_dispatch:
     inputs:
+      device:
+        description: "路由器型号（对应 devices/ 下的配置文件）"
+        type: choice
+        required: true
+        default: cmcc_rax3000m
+        options:
+          - cmcc_rax3000m
       version:
         description: "ImmortalWrt 版本"
         required: true
@@ -17,8 +24,6 @@ permissions:
   contents: write
 
 env:
-  PROFILE: cmcc_rax3000m
-  TARGET: mediatek/filogic
   VERSION: ${{ inputs.version }}
 
 jobs:
@@ -28,6 +33,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Resolve device config
+        run: |
+          set -e
+          set -a
+          . "./devices/${{ inputs.device }}.env"
+          set +a
+          echo "设备: ${{ inputs.device }}  PROFILE=${PROFILE}  TARGET=${TARGET}  PACKAGES_FILE=${PACKAGES_FILE}  THIRDPARTY=${THIRDPARTY}"
+          echo "PROFILE=${PROFILE}" >> "$GITHUB_ENV"
+          echo "TARGET=${TARGET}" >> "$GITHUB_ENV"
+          echo "TARGET_DASH=$(echo "${TARGET}" | tr '/' '-')" >> "$GITHUB_ENV"
+          echo "PACKAGES_FILE=${PACKAGES_FILE}" >> "$GITHUB_ENV"
+          echo "THIRDPARTY=${THIRDPARTY}" >> "$GITHUB_ENV"
 
       - name: Install build dependencies
         run: |
@@ -41,7 +59,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: dl-cache
-          key: immortalwrt-${{ inputs.version }}-filogic-ib-sdk
+          key: immortalwrt-${{ inputs.version }}-${{ env.TARGET_DASH }}-ib-sdk
 
       - name: Download ImageBuilder and SDK (official, sha256 verified)
         run: |
@@ -49,8 +67,8 @@ jobs:
           mkdir -p dl-cache work
           BASE="https://downloads.immortalwrt.org/releases/${VERSION}/targets/${TARGET}"
           curl -fsSL -o work/sha256sums "${BASE}/sha256sums"
-          IB_FILE=$(grep -oE "immortalwrt-imagebuilder-${VERSION}-mediatek-filogic[^ ]*\.tar\.zst" work/sha256sums | head -n1)
-          SDK_FILE=$(grep -oE "immortalwrt-sdk-${VERSION}-mediatek-filogic[^ ]*\.tar\.zst" work/sha256sums | head -n1)
+          IB_FILE=$(grep -oE "immortalwrt-imagebuilder-${VERSION}-${TARGET_DASH}[^ ]*\.tar\.zst" work/sha256sums | head -n1)
+          SDK_FILE=$(grep -oE "immortalwrt-sdk-${VERSION}-${TARGET_DASH}[^ ]*\.tar\.zst" work/sha256sums | head -n1)
           echo "IB:  ${IB_FILE}"
           echo "SDK: ${SDK_FILE}"
           test -n "${IB_FILE}" && test -n "${SDK_FILE}"
@@ -70,34 +88,45 @@ jobs:
           tar --zstd -xf "dl-cache/${IB_FILE}" -C work/ib --strip-components=1
           tar --zstd -xf "dl-cache/${SDK_FILE}" -C work/sdk --strip-components=1
 
-      - name: Build luci-app-socat with SDK (not in official feed)
+      - name: Build third-party packages with SDK (not in official feed)
+        if: ${{ env.THIRDPARTY == '1' }}
         run: |
           set -e
-          set -a
-          . ./config.env
-          set +a
-          if [ -z "${SOCAT_REPO}" ]; then
-            echo "::error::config.env 里 SOCAT_REPO 还没填。luci-app-socat 不在官方源，必须用 SDK 编；填上你本地用的源码仓库地址再跑。固件不会在缺 socat 的情况下被拼出来。"
-            exit 1
-          fi
           cd work/sdk
           ./scripts/feeds update packages luci
-          ./scripts/feeds install luci-base socat
-          git clone --depth 1 ${SOCAT_BRANCH:+--branch "${SOCAT_BRANCH}"} "${SOCAT_REPO}" /tmp/socat-src
-          SRC="/tmp/socat-src/${SOCAT_PATH:-luci-app-socat}"
-          test -f "${SRC}/Makefile"
-          cp -r "${SRC}" package/luci-app-socat
+          ./scripts/feeds install luci-base
+          NAMES=""
+          while read -r NAME REPO BRANCH SUBDIR DEPS; do
+            case "${NAME}" in ''|'#'*) continue ;; esac
+            echo "=== 第三方包: ${NAME} (${REPO} @ ${BRANCH}, 子目录 ${SUBDIR}) ==="
+            if [ -n "${DEPS}" ] && [ "${DEPS}" != "-" ]; then
+              ./scripts/feeds install $(echo "${DEPS}" | tr ',' ' ')
+            fi
+            rm -rf "/tmp/tp-${NAME}"
+            if [ "${BRANCH}" = "-" ]; then
+              git clone --depth 1 "${REPO}" "/tmp/tp-${NAME}"
+            else
+              git clone --depth 1 --branch "${BRANCH}" "${REPO}" "/tmp/tp-${NAME}"
+            fi
+            SRC="/tmp/tp-${NAME}/${SUBDIR}"
+            test -f "${SRC}/Makefile"
+            cp -r "${SRC}" "package/${NAME}"
+            NAMES="${NAMES} ${NAME}"
+          done < "${GITHUB_WORKSPACE}/thirdparty.txt"
+          test -n "${NAMES}"
           make defconfig
-          make package/luci-app-socat/compile V=s -j"$(nproc)"
-          IPK=$(find bin/packages -name 'luci-app-socat*.ipk' | head -n1)
-          test -n "${IPK}"
-          echo "Built: ${IPK}"
-          cp "${IPK}" ../ib/packages/
+          for NAME in ${NAMES}; do
+            make "package/${NAME}/compile" V=s -j"$(nproc)"
+            IPK=$(find bin/packages -name "${NAME}*.ipk" | head -n1)
+            test -n "${IPK}"
+            echo "Built: ${IPK}"
+            cp "${IPK}" ../ib/packages/
+          done
 
       - name: Assemble firmware with ImageBuilder
         run: |
           set -e
-          PACKAGES=$(grep -vE '^\s*(#|$)' packages.txt | tr '\n' ' ')
+          PACKAGES=$(grep -vE '^\s*(#|$)' "${PACKAGES_FILE}" | tr '\n' ' ')
           echo "PACKAGES=${PACKAGES}"
           FILES_ARG=""
           if [ -d files ] && [ -n "$(find files -type f ! -name '.gitkeep' -print -quit)" ]; then
@@ -110,17 +139,17 @@ jobs:
         run: |
           set -e
           mkdir -p out
-          cp work/ib/bin/targets/mediatek/filogic/*"${PROFILE}"*squashfs-sysupgrade.itb out/
-          cp work/ib/bin/targets/mediatek/filogic/*.manifest out/ || true
+          cp work/ib/bin/targets/"${TARGET}"/*"${PROFILE}"*sysupgrade* out/
+          cp work/ib/bin/targets/"${TARGET}"/*.manifest out/ || true
           cd out
           sha256sum * > sha256sums.txt
           ls -lh
-          echo "注意: NAND 版 ubi 分区 114MB，确认 sysupgrade.itb 大小正常再刷。"
+          echo "注意: 刷机前确认 sysupgrade 固件大小不超过该设备分区容量，并核对 manifest。"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: immortalwrt-${{ inputs.version }}-rax3000m
+          name: immortalwrt-${{ inputs.version }}-${{ inputs.device }}
           path: out/*
           retention-days: 30
 
@@ -129,7 +158,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="rax3000m-${VERSION}-$(date +%Y%m%d-%H%M)"
+          TAG="${{ inputs.device }}-${VERSION}-$(date +%Y%m%d-%H%M)"
           gh release create "${TAG}" out/* \
-            --title "ImmortalWrt ${VERSION} RAX3000M ${TAG}" \
-            --notes "CMCC RAX3000M (NAND, ${PROFILE}) / ImmortalWrt ${VERSION} / ImageBuilder + SDK(luci-app-socat)"
+            --title "ImmortalWrt ${VERSION} ${{ inputs.device }} ${TAG}" \
+            --notes "${{ inputs.device }} (${PROFILE}, ${TARGET}) / ImmortalWrt ${VERSION} / ImageBuilder + SDK(luci-app-socat)"
