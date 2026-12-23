@@ -44,17 +44,27 @@ jobs:
               exit 1
               ;;
           esac
-          if [ -f "./devices/${{ inputs.device }}.env" ]; then
+          DEVICE="${{ inputs.device }}"
+          # x86_64 这种写法也认，统一成 x86-64 配置
+          if [ "${DEVICE}" = "x86_64" ]; then
+            DEVICE="x86-64"
+          fi
+          if [ -f "./devices/${DEVICE}.env" ]; then
             set -a
-            . "./devices/${{ inputs.device }}.env"
+            . "./devices/${DEVICE}.env"
             set +a
           else
             # 没有专属配置的型号：按输入的 target/profile 编，用默认插件清单
             TARGET="${{ inputs.target }}"
-            PROFILE="${{ inputs.device }}"
+            PROFILE="${DEVICE}"
             PACKAGES_FILE=packages.txt
             THIRDPARTY=1
           fi
+          # target 填成 x86-64 / mediatek-filogic 这种横杠写法时自动纠正成斜杠
+          case "${TARGET}" in
+            */*) ;;
+            *-*) TARGET=$(echo "${TARGET}" | sed 's/-\([^-]*\)$/\/\1/') ;;
+          esac
           THIRDPARTY_FILE="${THIRDPARTY_FILE:-thirdparty.txt}"
           echo "设备: ${{ inputs.device }}  PROFILE=${PROFILE}  TARGET=${TARGET}  PACKAGES_FILE=${PACKAGES_FILE}  THIRDPARTY=${THIRDPARTY}  THIRDPARTY_FILE=${THIRDPARTY_FILE}"
           echo "PROFILE=${PROFILE}" >> "$GITHUB_ENV"
@@ -83,6 +93,7 @@ jobs:
           set -e
           mkdir -p dl-cache work
           BASE="https://downloads.immortalwrt.org/releases/${VERSION}/targets/${TARGET}"
+          echo "下载目录: ${BASE}"
           curl -fsSL -o work/sha256sums "${BASE}/sha256sums"
           IB_FILE=$(grep -oE "immortalwrt-imagebuilder-${VERSION}-${TARGET_DASH}[^ ]*\.tar\.zst" work/sha256sums | head -n1)
           SDK_FILE=$(grep -oE "immortalwrt-sdk-${VERSION}-${TARGET_DASH}[^ ]*\.tar\.zst" work/sha256sums | head -n1)
