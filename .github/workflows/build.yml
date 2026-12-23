@@ -73,6 +73,7 @@ jobs:
           echo "PACKAGES_FILE=${PACKAGES_FILE}" >> "$GITHUB_ENV"
           echo "THIRDPARTY=${THIRDPARTY}" >> "$GITHUB_ENV"
           echo "THIRDPARTY_FILE=${THIRDPARTY_FILE}" >> "$GITHUB_ENV"
+          echo "ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE:-}" >> "$GITHUB_ENV"
 
       - name: Install build dependencies
         run: |
@@ -221,6 +222,15 @@ jobs:
             FILES_ARG="FILES=${GITHUB_WORKSPACE}/work/overlay"
           fi
           cd work/ib
+          if [ -n "${ROOTFS_PARTSIZE}" ]; then
+            # x86 默认 rootfs 分区太小塞不下插件清单，按设备配置放大（MB）
+            if grep -q '^CONFIG_TARGET_ROOTFS_PARTSIZE=' .config; then
+              sed -i "s/^CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}/" .config
+            else
+              echo "CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}" >> .config
+            fi
+            echo "rootfs 分区大小: ${ROOTFS_PARTSIZE}MB"
+          fi
           make image PROFILE="${PROFILE}" PACKAGES="${PACKAGES}" ${FILES_ARG}
 
       - name: Collect firmware
