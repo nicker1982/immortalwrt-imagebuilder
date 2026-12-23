@@ -231,6 +231,11 @@ jobs:
             fi
             echo "rootfs 分区大小: ${ROOTFS_PARTSIZE}MB"
           fi
+          # 只生成需要的镜像：关掉虚拟机格式（qcow2/vdi/vmdk/vhdx 需 qemu-img）、ISO、ext4
+          for sym in QCOW2 VDI VMDK VHDX ISO; do
+            sed -i "s/^CONFIG_${sym}_IMAGES=y/# CONFIG_${sym}_IMAGES is not set/" .config
+          done
+          sed -i 's/^CONFIG_TARGET_ROOTFS_EXT4FS=y/# CONFIG_TARGET_ROOTFS_EXT4FS is not set/' .config
           make image PROFILE="${PROFILE}" PACKAGES="${PACKAGES}" ${FILES_ARG}
 
       - name: Collect firmware
