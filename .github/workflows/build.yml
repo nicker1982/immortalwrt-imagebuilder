@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       device:
-        description: "路由器型号（对应 devices/ 下的配置文件）"
-        type: choice
+        description: "型号 profile（官方目录 sysupgrade 文件名中间段，如 cmcc_rax3000m、asus_tuf-ax6000）"
         required: true
         default: cmcc_rax3000m
-        options:
-          - cmcc_rax3000m
+      target:
+        description: "平台 target（filogic 型号不用改；devices/ 里有配置的型号以配置为准）"
+        required: true
+        default: mediatek/filogic
       version:
         description: "ImmortalWrt 版本"
         required: true
@@ -37,9 +38,23 @@ jobs:
       - name: Resolve device config
         run: |
           set -e
-          set -a
-          . "./devices/${{ inputs.device }}.env"
-          set +a
+          case "${{ inputs.device }}" in
+            *[!a-zA-Z0-9_.-]*|'')
+              echo "::error::型号名只能包含字母、数字、下划线、连字符和点: ${{ inputs.device }}"
+              exit 1
+              ;;
+          esac
+          if [ -f "./devices/${{ inputs.device }}.env" ]; then
+            set -a
+            . "./devices/${{ inputs.device }}.env"
+            set +a
+          else
+            # 没有专属配置的型号：按输入的 target/profile 编，用默认插件清单
+            TARGET="${{ inputs.target }}"
+            PROFILE="${{ inputs.device }}"
+            PACKAGES_FILE=packages.txt
+            THIRDPARTY=1
+          fi
           echo "设备: ${{ inputs.device }}  PROFILE=${PROFILE}  TARGET=${TARGET}  PACKAGES_FILE=${PACKAGES_FILE}  THIRDPARTY=${THIRDPARTY}"
           echo "PROFILE=${PROFILE}" >> "$GITHUB_ENV"
           echo "TARGET=${TARGET}" >> "$GITHUB_ENV"
@@ -88,6 +103,15 @@ jobs:
           tar --zstd -xf "dl-cache/${IB_FILE}" -C work/ib --strip-components=1
           tar --zstd -xf "dl-cache/${SDK_FILE}" -C work/sdk --strip-components=1
 
+      - name: Validate profile exists in ImageBuilder
+        run: |
+          set -e
+          if ! make -C work/ib info | grep -q "^${PROFILE}:"; then
+            echo "::error::ImageBuilder 里没有 profile '${PROFILE}'（target ${TARGET}）。检查型号名拼写：官方目录里 sysupgrade 文件名去掉前缀 immortalwrt-<版本>-<target>- 和后缀 -squashfs-sysupgrade.*，中间段就是 profile。"
+            exit 1
+          fi
+          echo "Profile OK: ${PROFILE}"
+
       - name: Build third-party packages with SDK (not in official feed)
         if: ${{ env.THIRDPARTY == '1' }}
         run: |
@@ -103,10 +127,17 @@ jobs:
               ./scripts/feeds install $(echo "${DEPS}" | tr ',' ' ')
             fi
             rm -rf "/tmp/tp-${NAME}"
-            if [ "${BRANCH}" = "-" ]; then
-              git clone --depth 1 "${REPO}" "/tmp/tp-${NAME}"
-            else
-              git clone --depth 1 --branch "${BRANCH}" "${REPO}" "/tmp/tp-${NAME}"
+            # sparse 克隆只拉需要的子目录：small-package 这类大仓库整仓克隆太慢
+            CLONE_ARGS=(--depth 1)
+            if [ "${BRANCH}" != "-" ]; then
+              CLONE_ARGS+=(--branch "${BRANCH}")
+            fi
+            if [ "${SUBDIR}" != "." ]; then
+              CLONE_ARGS+=(--filter=blob:none --sparse)
+            fi
+            git clone "${CLONE_ARGS[@]}" "${REPO}" "/tmp/tp-${NAME}"
+            if [ "${SUBDIR}" != "." ]; then
+              git -C "/tmp/tp-${NAME}" sparse-checkout set "${SUBDIR}"
             fi
             SRC="/tmp/tp-${NAME}/${SUBDIR}"
             test -f "${SRC}/Makefile"
@@ -115,12 +146,24 @@ jobs:
           done < "${GITHUB_WORKSPACE}/thirdparty.txt"
           test -n "${NAMES}"
           make defconfig
+          # 打开简体中文，让 luci 插件的中文语言包（luci-i18n-*-zh-cn）一起编出来
+          ./scripts/config --enable LUCI_LANG_zh_Hans
+          make defconfig
           for NAME in ${NAMES}; do
             make "package/${NAME}/compile" V=s -j"$(nproc)"
             IPK=$(find bin/packages -name "${NAME}*.ipk" | head -n1)
             test -n "${IPK}"
             echo "Built: ${IPK}"
             cp "${IPK}" ../ib/packages/
+            SHORT="${NAME#luci-app-}"
+            SHORT="${SHORT#luci-theme-}"
+            I18N_IPK=$(find bin/packages -name "luci-i18n-${SHORT}-zh-cn*.ipk" | head -n1)
+            if [ -n "${I18N_IPK}" ]; then
+              echo "Built i18n: ${I18N_IPK}"
+              cp "${I18N_IPK}" ../ib/packages/
+            else
+              echo "::warning::${NAME} 没有编出中文语言包 luci-i18n-${SHORT}-zh-cn（源码可能没带中文翻译，或中文内置）"
+            fi
           done
 
       - name: Assemble firmware with ImageBuilder
