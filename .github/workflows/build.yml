@@ -55,12 +55,14 @@ jobs:
             PACKAGES_FILE=packages.txt
             THIRDPARTY=1
           fi
-          echo "设备: ${{ inputs.device }}  PROFILE=${PROFILE}  TARGET=${TARGET}  PACKAGES_FILE=${PACKAGES_FILE}  THIRDPARTY=${THIRDPARTY}"
+          THIRDPARTY_FILE="${THIRDPARTY_FILE:-thirdparty.txt}"
+          echo "设备: ${{ inputs.device }}  PROFILE=${PROFILE}  TARGET=${TARGET}  PACKAGES_FILE=${PACKAGES_FILE}  THIRDPARTY=${THIRDPARTY}  THIRDPARTY_FILE=${THIRDPARTY_FILE}"
           echo "PROFILE=${PROFILE}" >> "$GITHUB_ENV"
           echo "TARGET=${TARGET}" >> "$GITHUB_ENV"
           echo "TARGET_DASH=$(echo "${TARGET}" | tr '/' '-')" >> "$GITHUB_ENV"
           echo "PACKAGES_FILE=${PACKAGES_FILE}" >> "$GITHUB_ENV"
           echo "THIRDPARTY=${THIRDPARTY}" >> "$GITHUB_ENV"
+          echo "THIRDPARTY_FILE=${THIRDPARTY_FILE}" >> "$GITHUB_ENV"
 
       - name: Install build dependencies
         run: |
@@ -143,7 +145,7 @@ jobs:
             test -f "${SRC}/Makefile"
             cp -r "${SRC}" "package/${NAME}"
             NAMES="${NAMES} ${NAME}"
-          done < "${GITHUB_WORKSPACE}/thirdparty.txt"
+          done < "${GITHUB_WORKSPACE}/${THIRDPARTY_FILE}"
           test -n "${NAMES}"
           make defconfig
           # 打开简体中文，让 luci 插件的中文语言包（luci-i18n-*-zh-cn）一起编出来
@@ -157,6 +159,8 @@ jobs:
           fi
           make defconfig
           grep '^CONFIG_LUCI_LANG_zh_Hans=' .config
+          # 部分插件（如 luci-app-tencentddns）编译时要用 po2lmo，先把 luci host 工具编好
+          make package/feeds/luci/luci-base/host/compile -j"$(nproc)"
           for NAME in ${NAMES}; do
             make "package/${NAME}/compile" V=s -j"$(nproc)"
             IPK=$(find bin/packages -name "${NAME}*.ipk" | head -n1)
