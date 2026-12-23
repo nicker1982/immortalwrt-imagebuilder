@@ -13,7 +13,7 @@ luci-app-tencentddns https://github.com/kenzok8/small-package.git - luci-app-ten
 #luci-app-iptvhelper https://github.com/kenzok8/small-package.git - luci-app-iptvhelper -
 #luci-app-poweroff https://github.com/kenzok8/small-package.git - luci-app-poweroff -
 #luci-app-pptp-server https://github.com/kenzok8/small-package.git - luci-app-pptp-server -
-luci-app-store https://github.com/kenzok8/small-package.git - luci-app-store -
+#luci-app-store https://github.com/kenzok8/small-package.git - luci-app-store -
 #luci-app-openvpn-client https://github.com/kenzok8/small-package.git - luci-app-openvpn-client -
 # --- 5G-Modem-Support 移远模组 ---
 #luci-app-hypermodem https://github.com/momokind/luci-app-hypermodem.git - . -
@@ -27,8 +27,12 @@ luci-app-store https://github.com/kenzok8/small-package.git - luci-app-store -
 #luci-app-qmodem-sms https://github.com/FUjr/QModem.git - luci/luci-app-qmodem-sms -
 
 # ----- 备用插件的第三方依赖（启用对应插件时连带去掉 #）-----
-taskd https://github.com/kenzok8/small-package.git - taskd -
-luci-lib-xterm https://github.com/kenzok8/small-package.git - luci-lib-xterm -
-luci-lib-taskd https://github.com/kenzok8/small-package.git - luci-lib-taskd -
+#taskd https://github.com/kenzok8/small-package.git - taskd -
+#luci-lib-xterm https://github.com/kenzok8/small-package.git - luci-lib-xterm -
+#luci-lib-taskd https://github.com/kenzok8/small-package.git - luci-lib-taskd -
 #geo2txt https://github.com/kenzok8/small-package.git - geo2txt -
 #iptvhelper https://github.com/kenzok8/small-package.git - iptvhelper -
+
+# ----- mwan3helper 源码（启用 luci-app-mwan3helper 时连带去掉 #）-----
+#luci-app-mwan3helper https://github.com/coolsnowwolf/luci.git - applications/luci-app-mwan3helper -
+#pdnsd-alt https://github.com/coolsnowwolf/packages.git - net/pdnsd-alt -

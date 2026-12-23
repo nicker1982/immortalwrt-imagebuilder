@@ -161,8 +161,8 @@ dockerd
 docker-compose
 #luci-app-ipsec-vpnd
 #luci-i18n-ipsec-vpnd-zh-cn
-luci-app-mwan3
-luci-i18n-mwan3-zh-cn
+#luci-app-mwan3
+#luci-i18n-mwan3-zh-cn
 #luci-app-openvpn-server
 #luci-i18n-openvpn-server-zh-cn
 #luci-app-softethervpn
@@ -177,13 +177,13 @@ luci-i18n-mwan3-zh-cn
 #luci-app-hypermodem  # 需第三方源（small-package 没有，要另找源码）
 #luci-app-iptvhelper  # 需第三方源（small-package 有）
 #luci-app-mosdns  # 需第三方源（small-package 有）
-#luci-app-mwan3helper  # 需第三方源（small-package 没有，要另找源码）
+#luci-app-mwan3helper  # 需第三方源（coolsnowwolf，thirdparty 已配）
 #luci-app-openvpn-client  # 需第三方源（small-package 有）
 #luci-app-passwall2  # 需第三方源（small-package 有）
 #luci-app-pcimodem  # 需第三方源（small-package 没有，要另找源码）
 #luci-app-poweroff  # 需第三方源（small-package 有）
 #luci-app-pptp-server  # 需第三方源（small-package 有）
-luci-app-store  # 需第三方源（small-package 有）
+#luci-app-store  # 需第三方源（small-package 有）
 
 # ----- 移远模组（默认不启用）-----
 # 启用时 thirdparty-x86.txt 里对应行也要一起去掉 #。
