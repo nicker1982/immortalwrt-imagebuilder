@@ -30,6 +30,11 @@ filogic 目录里的型号直接在 Run workflow 的 device 里填 profile 就�
 `devices/cmcc_rax3000m.env` 改 TARGET / PROFILE，PACKAGES_FILE 指到
 专属清单，不需要第三方包的把 THIRDPARTY 改 0），之后填该型号自动走配置。
 
+## 默认 LAN IP
+
+改 `lan-ip.txt` 里那一行（当前 192.168.5.1；写 `default` 用官方
+192.168.1.1）。刷机保留配置时以原配置为准，这个管全新刷机/恢复出厂。
+
 ## 改插件
 
 改对应型号的 packages 文件，一行一个包名。官方源有的包直接写名字就行；
