@@ -16,10 +16,10 @@ on:
         required: true
         default: "24.10.7"
       make_release:
-        description: "同时发布到 Release"
+        description: "编译成功自动发布 Release（保留最新 30 个）"
         type: boolean
         required: false
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -147,8 +147,16 @@ jobs:
           test -n "${NAMES}"
           make defconfig
           # 打开简体中文，让 luci 插件的中文语言包（luci-i18n-*-zh-cn）一起编出来
-          ./scripts/config --enable LUCI_LANG_zh_Hans
+          # （SDK 里 scripts/config 是目录不能用，直接改 .config）
+          if grep -q '^CONFIG_LUCI_LANG_zh_Hans=' .config; then
+            sed -i 's/^CONFIG_LUCI_LANG_zh_Hans=.*/CONFIG_LUCI_LANG_zh_Hans=y/' .config
+          elif grep -q '^# CONFIG_LUCI_LANG_zh_Hans is not set' .config; then
+            sed -i 's/^# CONFIG_LUCI_LANG_zh_Hans is not set/CONFIG_LUCI_LANG_zh_Hans=y/' .config
+          else
+            echo 'CONFIG_LUCI_LANG_zh_Hans=y' >> .config
+          fi
           make defconfig
+          grep '^CONFIG_LUCI_LANG_zh_Hans=' .config
           for NAME in ${NAMES}; do
             make "package/${NAME}/compile" V=s -j"$(nproc)"
             IPK=$(find bin/packages -name "${NAME}*.ipk" | head -n1)
@@ -204,7 +212,16 @@ jobs:
         run: |
           set -e
           mkdir -p out
-          cp work/ib/bin/targets/"${TARGET}"/*"${PROFILE}"*sysupgrade* out/
+          # 路由器收 *sysupgrade*；x86 收 squashfs-combined.img.gz（传统启动，
+          # 也是 sysupgrade 升级用的文件）和 squashfs-combined-efi.img.gz（UEFI）
+          find "work/ib/bin/targets/${TARGET}" -maxdepth 1 -type f \
+            \( -name "*${PROFILE}*sysupgrade*" -o -name "*${PROFILE}-squashfs-combined*.img.gz" \) \
+            -exec cp {} out/ \;
+          if [ -z "$(ls -A out)" ]; then
+            echo "::error::没找到 ${PROFILE} 的固件文件，bin/targets/${TARGET} 内容:"
+            ls -lh "work/ib/bin/targets/${TARGET}"
+            exit 1
+          fi
           cp work/ib/bin/targets/"${TARGET}"/*.manifest out/ || true
           cd out
           sha256sum * > sha256sums.txt
@@ -216,7 +233,7 @@ jobs:
         with:
           name: immortalwrt-${{ inputs.version }}-${{ inputs.device }}
           path: out/*
-          retention-days: 30
+          retention-days: 90
 
       - name: Publish release
         if: ${{ inputs.make_release }}
@@ -227,3 +244,19 @@ jobs:
           gh release create "${TAG}" out/* \
             --title "ImmortalWrt ${VERSION} ${{ inputs.device }} ${TAG}" \
             --notes "${{ inputs.device }} (${PROFILE}, ${TARGET}) / ImmortalWrt ${VERSION} / ImageBuilder + SDK(luci-app-socat)"
+
+      - name: Keep only latest 30 releases
+        if: ${{ inputs.make_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          # 按创建时间倒序，跳过最新 30 个，其余删掉（连 tag 一起）
+          gh release list --limit 200 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[30:][] | .tagName' |
+          while read -r OLD_TAG; do
+            [ -n "${OLD_TAG}" ] || continue
+            echo "删除旧 Release: ${OLD_TAG}"
+            gh release delete "${OLD_TAG}" --yes --cleanup-tag
+          done
+          echo "Release 清理完成，保留最新 30 个"
